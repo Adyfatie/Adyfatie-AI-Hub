@@ -6,10 +6,12 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Message
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -188,34 +190,75 @@ class MainActivity : AppCompatActivity() {
         val key = "$currentService|$currentProfile"
 
         val wv = webViews.getOrPut(key) {
-            WebView(this).apply {
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    val safeProfileName = currentProfile.replace(" ", "_")
-                    WebViewCompat.setProfile(this, safeProfileName)
-                }
-
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    databaseEnabled = true
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                    setSupportZoom(true)
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                }
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                webViewClient = WebViewClient()
-                webChromeClient = WebChromeClient()
-                loadUrl(defaultUrls[currentService] ?: "https://google.com")
-            }
+            createConfiguredWebView(defaultUrls[currentService] ?: "https://google.com")
         }
 
         webContainer.removeAllViews()
         if (wv.parent != null) (wv.parent as ViewGroup).removeView(wv)
         webContainer.addView(wv, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(initialUrl: String?): WebView {
+        return WebView(this).apply {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                val safeProfileName = currentProfile.replace(" ", "_")
+                WebViewCompat.setProfile(this, safeProfileName)
+            }
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = true
+                // Membersihkan tag "; wv" dari User-Agent asli Android WebView agar login Google diizinkan
+                val cleanUa = WebSettings.getDefaultUserAgent(this@MainActivity)
+                    .replace("; wv", "")
+                    .replace("Version/4.0 ", "")
+                userAgentString = cleanUa
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            }
+
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    return false
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val popupWebView = createConfiguredWebView(null)
+                    popupWebView.webChromeClient = object : WebChromeClient() {
+                        override fun onCloseWindow(window: WebView?) {
+                            webContainer.removeView(popupWebView)
+                        }
+                    }
+                    webContainer.addView(popupWebView, FrameLayout.LayoutParams(-1, -1))
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                    transport?.webView = popupWebView
+                    resultMsg?.sendToTarget()
+                    return true
+                }
+            }
+
+            if (!initialUrl.isNullOrBlank()) {
+                loadUrl(initialUrl)
+            }
+        }
     }
 
     private fun showUrlDialog() {
@@ -276,6 +319,10 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (webContainer.childCount > 1) {
+            webContainer.removeViewAt(webContainer.childCount - 1)
+            return
+        }
         val activeWv = webViews["$currentService|$currentProfile"]
         if (activeWv != null && activeWv.canGoBack()) {
             activeWv.goBack()
