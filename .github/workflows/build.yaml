@@ -43,11 +43,9 @@ jobs:
               <path
                   android:fillColor="#D4AF37"
                   android:pathData="M28,70h52v7h-52z" />
-              <circle
-                  android:cx="54"
-                  android:cy="26"
-                  android:r="4"
-                  android:fillColor="#FFF1B8" />
+              <path
+                  android:fillColor="#FFF1B8"
+                  android:pathData="M54,22 A4,4 0 1,1 53.99,22 Z" />
           </vector>
           EOF
           chmod +x gradlew
@@ -60,3 +58,4 @@ jobs:
         with:
           name: Adyfatie-Studio-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          
