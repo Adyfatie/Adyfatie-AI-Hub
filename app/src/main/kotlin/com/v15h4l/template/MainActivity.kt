@@ -492,7 +492,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (!initialUrl.isNullOrBlank()) {di 
+            if (!initialUrl.isNullOrBlank()) {
                 loadUrl(initialUrl)
             }
         }
