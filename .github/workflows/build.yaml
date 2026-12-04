@@ -19,8 +19,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Beri Izin Gradle
-        run: chmod +x gradlew
+      - name: Bersihkan Template Lama & Beri Izin Gradle
+        run: |
+          rm -rf buildSrc
+          chmod +x gradlew
 
       - name: Rakit File APK
         run: ./gradlew assembleDebug
