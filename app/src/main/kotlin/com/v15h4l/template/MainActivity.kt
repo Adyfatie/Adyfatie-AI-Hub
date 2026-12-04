@@ -1,11 +1,14 @@
 package com.v15h4l.template
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Message
 import android.text.TextUtils
@@ -13,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -25,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.webkit.WebViewCompat
@@ -40,6 +45,31 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bottomNavContainer: LinearLayout
     private lateinit var loadingBar: ProgressBar
     private lateinit var hideToggleBtn: TextView
+
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return@registerForActivityResult
+
+        val results: Array<Uri>? = if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            when {
+                data?.clipData != null -> {
+                    val count = data.clipData!!.itemCount
+                    Array(count) { idx -> data.clipData!!.getItemAt(idx).uri }
+                }
+                data?.data != null -> arrayOf(data.data!!)
+                else -> null
+            }
+        } else {
+            null
+        }
+        callback.onReceiveValue(results)
+    }
 
     private val webViews = mutableMapOf<String, WebView>()
     private val profiles = mutableListOf("Akun 1", "Akun 2", "Akun 3")
@@ -77,7 +107,6 @@ class MainActivity : AppCompatActivity() {
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
 
-        // 1. TOP FLOATING EXECUTIVE CAPSULE HEADER
         val headerBg = GradientDrawable().apply {
             setColor(Color.parseColor("#13131A"))
             cornerRadius = 40f
@@ -189,12 +218,10 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
         }
 
-        // 2. FULL-WIDTH WEB WORKSPACE
         webContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
 
-        // 3. FLOATING BOTTOM PILL DOCK
         val dockBg = GradientDrawable().apply {
             setColor(Color.parseColor("#121218"))
             cornerRadius = 48f
@@ -248,7 +275,6 @@ class MainActivity : AppCompatActivity() {
         mainColumn.addView(webContainer)
         mainColumn.addView(bottomWrapper)
 
-        // Tombol pojok kanan bawah untuk 100% Fullscreen Mode
         val floatHideBg = GradientDrawable().apply {
             setColor(Color.parseColor("#E614141C"))
             shape = GradientDrawable.OVAL
@@ -352,6 +378,7 @@ class MainActivity : AppCompatActivity() {
                 domStorageEnabled = true
                 databaseEnabled = true
                 allowFileAccess = true
+                allowContentAccess = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 setSupportZoom(true)
@@ -380,6 +407,47 @@ class MainActivity : AppCompatActivity() {
                     if (!isChromeHidden) {
                         loadingBar.visibility = if (newProgress < 100) View.VISIBLE else View.INVISIBLE
                         loadingBar.progress = newProgress
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    callback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    filePathCallback?.onReceiveValue(null)
+                    filePathCallback = callback
+
+                    val acceptTypes = fileChooserParams?.acceptTypes
+                        ?.filter { it.isNotBlank() }
+                        ?.toTypedArray()
+
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        if (!acceptTypes.isNullOrEmpty()) {
+                            type = acceptTypes.first()
+                            if (acceptTypes.size > 1) {
+                                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
+                            }
+                        } else {
+                            type = "*/*"
+                        }
+                        if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                    }
+
+                    return try {
+                        fileChooserLauncher.launch(Intent.createChooser(intent, "Pilih Foto atau File"))
+                        true
+                    } catch (_: Exception) {
+                        filePathCallback = null
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Pemilih file tidak tersedia di perangkat",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        false
                     }
                 }
 
@@ -451,56 +519,4 @@ class MainActivity : AppCompatActivity() {
                 val url = urlInput.text.toString().trim()
                 if (name.isNotEmpty() && (url.startsWith("http") || url.startsWith("file://"))) {
                     services[name] = "🌐" to url
-                    getSharedPreferences("adyfatie_studio_exec_v1", Context.MODE_PRIVATE)
-                        .edit().putString("url_$name", url).apply()
-                    currentService = name
-                    renderBottomNav()
-                    loadWorkspace()
-                }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
-    }
-
-    private fun showProfileDialog() {
-        val options = (profiles + "+ Tambah Profil Baru").toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Profil Sesi ($currentService)")
-            .setItems(options) { _, which ->
-                if (which == profiles.size) {
-                    val input = EditText(this).apply { hint = "Contoh: Akun Flow 4" }
-                    AlertDialog.Builder(this)
-                        .setTitle("Buat Profil Terpisah")
-                        .setView(input)
-                        .setPositiveButton("Buat") { _, _ ->
-                            val newName = input.text.toString().trim()
-                            if (newName.isNotEmpty()) {
-                                profiles.add(newName)
-                                currentProfile = newName
-                                loadWorkspace()
-                            }
-                        }
-                        .setNegativeButton("Batal", null)
-                        .show()
-                } else {
-                    currentProfile = profiles[which]
-                    loadWorkspace()
-                }
-            }
-            .show()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (webContainer.childCount > 1) {
-            webContainer.removeViewAt(webContainer.childCount - 1)
-            return
-        }
-        val activeWv = webViews["$currentService|$currentProfile"]
-        if (activeWv != null && activeWv.canGoBack()) {
-            activeWv.goBack()
-        } else {
-            super.onBackPressed()
-        }
-    }
-}
+                    getShar
