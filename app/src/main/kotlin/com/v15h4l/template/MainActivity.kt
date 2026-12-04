@@ -519,4 +519,56 @@ class MainActivity : AppCompatActivity() {
                 val url = urlInput.text.toString().trim()
                 if (name.isNotEmpty() && (url.startsWith("http") || url.startsWith("file://"))) {
                     services[name] = "🌐" to url
-                    getShar
+                    getSharedPreferences("adyfatie_studio_exec_v1", Context.MODE_PRIVATE)
+                        .edit().putString("url_$name", url).apply()
+                    currentService = name
+                    renderBottomNav()
+                    loadWorkspace()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun showProfileDialog() {
+        val options = (profiles + "+ Tambah Profil Baru").toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Profil Sesi ($currentService)")
+            .setItems(options) { _, which ->
+                if (which == profiles.size) {
+                    val input = EditText(this).apply { hint = "Contoh: Akun Flow 4" }
+                    AlertDialog.Builder(this)
+                        .setTitle("Buat Profil Terpisah")
+                        .setView(input)
+                        .setPositiveButton("Buat") { _, _ ->
+                            val newName = input.text.toString().trim()
+                            if (newName.isNotEmpty()) {
+                                profiles.add(newName)
+                                currentProfile = newName
+                                loadWorkspace()
+                            }
+                        }
+                        .setNegativeButton("Batal", null)
+                        .show()
+                } else {
+                    currentProfile = profiles[which]
+                    loadWorkspace()
+                }
+            }
+            .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (webContainer.childCount > 1) {
+            webContainer.removeViewAt(webContainer.childCount - 1)
+            return
+        }
+        val activeWv = webViews["$currentService|$currentProfile"]
+        if (activeWv != null && activeWv.canGoBack()) {
+            activeWv.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+}
