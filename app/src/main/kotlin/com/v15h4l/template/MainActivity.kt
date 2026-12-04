@@ -1,5 +1,6 @@
 package com.v15h4l.template
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -9,6 +10,7 @@ import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Message
 import android.text.TextUtils
@@ -16,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -47,6 +50,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var hideToggleBtn: TextView
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -87,6 +94,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val neededPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.CAMERA)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.CAMERA)
+        }
+        permissionLauncher.launch(neededPermissions)
 
         val prefs = getSharedPreferences("adyfatie_studio_exec_v1", Context.MODE_PRIVATE)
         services.keys.forEach { name ->
@@ -410,6 +424,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    request?.grant(request.resources)
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView?,
                     callback: ValueCallback<Array<Uri>>?,
@@ -419,18 +437,21 @@ class MainActivity : AppCompatActivity() {
                     filePathCallback = callback
 
                     val acceptTypes = fileChooserParams?.acceptTypes
-                        ?.filter { it.isNotBlank() }
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
                         ?.toTypedArray()
 
                     val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         if (!acceptTypes.isNullOrEmpty()) {
                             type = acceptTypes.first()
                             if (acceptTypes.size > 1) {
                                 putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
                             }
                         } else {
-                            type = "*/*"
+                            type = "image/*"
+                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "*/*"))
                         }
                         if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
                             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
@@ -471,7 +492,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (!initialUrl.isNullOrBlank()) {
+            if (!initialUrl.isNullOrBlank()) {di 
                 loadUrl(initialUrl)
             }
         }
