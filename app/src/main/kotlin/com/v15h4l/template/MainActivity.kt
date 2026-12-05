@@ -5,8 +5,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -27,11 +27,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -40,16 +42,33 @@ import androidx.webkit.WebViewFeature
 
 class MainActivity : AppCompatActivity() {
 
+    data class AppItem(
+        val name: String,
+        val subtitle: String,
+        val emojiIcon: String,
+        val accentColor: String,
+        val packageName: String,
+        val fallbackUrl: String,
+        val preferNativeApp: Boolean = true
+    )
+
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var dashboardScroll: ScrollView
+    private lateinit var workspaceOverlay: LinearLayout
     private lateinit var webContainer: FrameLayout
-    private lateinit var titleText: TextView
-    private lateinit var profileChip: TextView
-    private lateinit var topBar: LinearLayout
-    private lateinit var bottomWrapper: LinearLayout
-    private lateinit var bottomNavContainer: LinearLayout
+    private lateinit var workspaceTitle: TextView
+    private lateinit var workspaceProfileChip: TextView
     private lateinit var loadingBar: ProgressBar
-    private lateinit var hideToggleBtn: TextView
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private val webViews = mutableMapOf<String, WebView>()
+    private val profiles = mutableListOf("Akun 1", "Akun 2", "Akun 3")
+    private var currentService = "Google Flow"
+    private var currentUrl = "https://labs.google/fx/tools/flow"
+    private var currentProfile = "Akun 1"
+    private var activeSidebarMenu = "Beranda"
+
+    private val sidebarViews = mutableMapOf<String, LinearLayout>()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -72,24 +91,30 @@ class MainActivity : AppCompatActivity() {
                 data?.data != null -> arrayOf(data.data!!)
                 else -> null
             }
-        } else {
-            null
-        }
+        } else null
         callback.onReceiveValue(results)
     }
 
-    private val webViews = mutableMapOf<String, WebView>()
-    private val profiles = mutableListOf("Akun 1", "Akun 2", "Akun 3")
-    private var currentService = "Adyfatie Studio"
-    private var currentProfile = "Akun 1"
-    private var isChromeHidden = false
+    // Daftar 9 Item Grid AI Center (Sesuai Mockup)
+    private val aiCenterApps = listOf(
+        AppItem("Gemini", "Google AI", "✨", "#38BDF8", "com.google.android.apps.bard", "https://gemini.google.com", true),
+        AppItem("ChatGPT", "OpenAI", "🟢", "#10B981", "com.openai.chatgpt", "https://chatgpt.com", true),
+        AppItem("Claude", "Anthropic", "✴️", "#F97316", "com.anthropic.claude", "https://claude.ai", true),
+        AppItem("Google Flow", "AI Video", "🎬", "#0EA5E9", "", "https://labs.google/fx/tools/flow", false),
+        AppItem("Muse AI", "Gambar AI", "🎨", "#A855F7", "", "https://muse.ai", false),
+        AppItem("Dola AI", "AI Kreatif", "🔮", "#8B5CF6", "", "https://www.cici.com", false),
+        AppItem("Migo AI", "Asisten AI", "🤖", "#3B82F6", "", "https://www.meta.ai", false),
+        AppItem("Dreamina", "AI Creator", "🎞️", "#06B6D4", "com.lemon.dreamina", "https://dreamina.capcut.com", true),
+        AppItem("Lainnya", "AI Lainnya", "💠", "#94A3B8", "", "https://gemini.google.com/canvas", false)
+    )
 
-    private val services = linkedMapOf(
-        "Adyfatie Studio" to ("🎬" to "https://gemini.google.com/canvas"),
-        "Flow" to ("🎥" to "https://labs.google/fx/tools/flow"),
-        "Gemini" to ("✨" to "https://gemini.google.com"),
-        "GPT" to ("🤖" to "https://chatgpt.com"),
-        "Dreamina" to ("🎞️" to "https://dreamina.capcut.com")
+    // Daftar Video & Sosial Media (Sesuai Mockup)
+    private val sosmedApps = listOf(
+        AppItem("TikTok", "Video", "🎵", "#EC4899", "com.ss.android.ugc.trill", "https://www.tiktok.com", true),
+        AppItem("Instagram", "Reels", "📸", "#F43F5E", "com.instagram.android", "https://www.instagram.com", true),
+        AppItem("Facebook", "Sosmed", "📘", "#2563EB", "com.facebook.katana", "https://www.facebook.com", true),
+        AppItem("YouTube", "Shorts", "▶️", "#EF4444", "com.google.android.youtube", "https://www.youtube.com", true),
+        AppItem("App HP", "Semua App", "📱", "#38BDF8", "OPEN_APP_MANAGER", "", true)
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,291 +127,754 @@ class MainActivity : AppCompatActivity() {
         }
         permissionLauncher.launch(neededPermissions)
 
-        val prefs = getSharedPreferences("adyfatie_studio_exec_v1", Context.MODE_PRIVATE)
-        services.keys.forEach { name ->
-            val saved = prefs.getString("url_$name", null)
-            if (!saved.isNullOrBlank()) {
-                val icon = services[name]?.first ?: "🌐"
-                services[name] = icon to saved
+        // Tombol Back HP: Tutup workspace dulu jika sedang terbuka
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (workspaceOverlay.visibility == View.VISIBLE) {
+                    val wv = webViews["$currentService|$currentProfile"]
+                    if (wv != null && wv.canGoBack()) {
+                        wv.goBack()
+                    } else {
+                        closeWorkspace()
+                    }
+                } else {
+                    finish()
+                }
             }
-        }
+        })
 
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#07070A"))
+        rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#060B19"))
             layoutParams = ViewGroup.LayoutParams(-1, -1)
         }
 
-        val mainColumn = LinearLayout(this).apply {
+        val mainShell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
 
-        val headerBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#13131A"))
-            cornerRadius = 40f
-            setStroke(2, Color.parseColor("#7A5C18"))
-        }
-        topBar = LinearLayout(this).apply {
+        // 1. TOP HEADER (ADYFATIE AI SUPER APP + PREMIUM + AVATAR)
+        mainShell.addView(buildTopHeader())
+
+        // 2. BODY (LEFT NAVIGATION RAIL + MAIN DASHBOARD)
+        val middleBody = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = headerBg
-            setPadding(22, 16, 18, 16)
-            gravity = Gravity.CENTER_VERTICAL
-            val lp = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(16, 18, 16, 6)
-            }
-            layoutParams = lp
-        }
-
-        val crownBadge = TextView(this).apply {
-            text = "👑"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            val lp = LinearLayout.LayoutParams(64, 64).apply { rightMargin = 12 }
-            layoutParams = lp
-        }
-
-        val brandCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        }
-
-        val studioTag = TextView(this).apply {
-            text = "ADYFATIE STUDIO"
-            textSize = 9f
-            letterSpacing = 0.14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#D4AF37"))
-        }
-
-        titleText = TextView(this).apply {
-            text = currentService
-            textSize = 15f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FFF4C8"))
-        }
-        brandCol.addView(studioTag)
-        brandCol.addView(titleText)
-
-        val chipBg = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.parseColor("#F5D061"), Color.parseColor("#C29723"))
-        ).apply {
-            cornerRadius = 50f
-        }
-        profileChip = TextView(this).apply {
-            text = "$currentProfile ▾"
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#09090C"))
-            background = chipBg
-            setPadding(22, 12, 22, 12)
-            val lp = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = 10 }
-            layoutParams = lp
-            setOnClickListener { showProfileDialog() }
-        }
-
-        val circleBtnBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#1B1B24"))
-            shape = GradientDrawable.OVAL
-            setStroke(2, Color.parseColor("#4F3D13"))
-        }
-
-        val btnUrl = TextView(this).apply {
-            text = "🔗"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            background = circleBtnBg
-            val lp = LinearLayout.LayoutParams(76, 76).apply { rightMargin = 8 }
-            layoutParams = lp
-            setOnClickListener { showEditUrlDialog() }
-        }
-
-        val btnReload = TextView(this).apply {
-            text = "🔄"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            background = circleBtnBg
-            layoutParams = LinearLayout.LayoutParams(76, 76)
-            setOnClickListener {
-                webViews["$currentService|$currentProfile"]?.reload()
-            }
-        }
-
-        topBar.addView(crownBadge)
-        topBar.addView(brandCol)
-        topBar.addView(profileChip)
-        topBar.addView(btnUrl)
-        topBar.addView(btnReload)
-
-        loadingBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progressDrawable.setColorFilter(
-                Color.parseColor("#F5D061"),
-                PorterDuff.Mode.SRC_IN
-            )
-            val lp = LinearLayout.LayoutParams(-1, 5).apply {
-                setMargins(24, 0, 24, 6)
-            }
-            layoutParams = lp
-        }
-
-        webContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
+        middleBody.addView(buildLeftSidebar())
+        middleBody.addView(buildMainDashboard())
+        mainShell.addView(middleBody)
 
-        val dockBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#121218"))
-            cornerRadius = 48f
-            setStroke(2, Color.parseColor("#7A5C18"))
+        // 3. BOTTOM NAVIGATION BAR + TOMBOL ROKET TENGAH
+        val bottomStack = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(72))
         }
-        bottomWrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = dockBg
-            setPadding(14, 12, 14, 12)
-            gravity = Gravity.CENTER_VERTICAL
-            val lp = LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(16, 8, 16, 18)
-            }
-            layoutParams = lp
-        }
+        bottomStack.addView(buildBottomBar())
+        bottomStack.addView(buildRocketCenterButton())
+        mainShell.addView(bottomStack)
 
-        val navScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                rightMargin = 10
-            }
+        // 4. WORKSPACE OVERLAY (Untuk membuka tool AI berbasis web & Multi-Akun)
+        workspaceOverlay = buildWorkspaceOverlay().apply {
+            visibility = View.GONE
         }
 
-        bottomNavContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        navScroll.addView(bottomNavContainer)
-
-        val addBg = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.parseColor("#F5D061"), Color.parseColor("#C29723"))
-        ).apply {
-            cornerRadius = 38f
-        }
-        val addWebBtn = TextView(this).apply {
-            text = "+ Web"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#09090C"))
-            background = addBg
-            setPadding(26, 16, 26, 16)
-            setOnClickListener { showAddCustomServiceDialog() }
-        }
-
-        bottomWrapper.addView(navScroll)
-        bottomWrapper.addView(addWebBtn)
-
-        mainColumn.addView(topBar)
-        mainColumn.addView(loadingBar)
-        mainColumn.addView(webContainer)
-        mainColumn.addView(bottomWrapper)
-
-        val floatHideBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#E614141C"))
-            shape = GradientDrawable.OVAL
-            setStroke(2, Color.parseColor("#D4AF37"))
-        }
-        hideToggleBtn = TextView(this).apply {
-            text = "👁️"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            background = floatHideBg
-            val lp = FrameLayout.LayoutParams(76, 76).apply {
-                gravity = Gravity.BOTTOM or Gravity.END
-                setMargins(0, 0, 22, 118)
-            }
-            layoutParams = lp
-            setOnClickListener { toggleChromeVisibility() }
-        }
-
-        root.addView(mainColumn)
-        root.addView(hideToggleBtn)
-        setContentView(root)
-
-        renderBottomNav()
-        loadWorkspace()
+        rootFrame.addView(mainShell)
+        rootFrame.addView(workspaceOverlay)
+        setContentView(rootFrame)
     }
 
-    private fun toggleChromeVisibility() {
-        isChromeHidden = !isChromeHidden
-        val vis = if (isChromeHidden) View.GONE else View.VISIBLE
-        topBar.visibility = vis
-        bottomWrapper.visibility = vis
-        loadingBar.visibility = if (isChromeHidden) View.GONE else loadingBar.visibility
-        hideToggleBtn.text = if (isChromeHidden) "✨" else "👁️"
-        val lp = hideToggleBtn.layoutParams as FrameLayout.LayoutParams
-        lp.bottomMargin = if (isChromeHidden) 36 else 118
-        hideToggleBtn.layoutParams = lp
-    }
+    private fun buildTopHeader(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#091024"))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
 
-    private fun renderBottomNav() {
-        bottomNavContainer.removeAllViews()
-
-        services.forEach { (serviceName, pair) ->
-            val isSelected = serviceName == currentService
-            val pillBg = GradientDrawable().apply {
-                if (isSelected) {
-                    setColor(Color.parseColor("#2E230B"))
-                    setStroke(2, Color.parseColor("#F5D061"))
-                } else {
-                    setColor(Color.parseColor("#181822"))
-                    setStroke(1, Color.parseColor("#2A2A38"))
+            // Logo Clapperboard Neon
+            val logoBox = TextView(this@MainActivity).apply {
+                text = "🎬"
+                textSize = 20f
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#0EA5E9"), Color.parseColor("#7C3AED"))
+                ).apply { cornerRadius = dp(10).toFloat() }
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                    rightMargin = dp(10)
                 }
-                cornerRadius = 36f
             }
 
-            val tab = TextView(this).apply {
-                val shortName = if (serviceName == "Adyfatie Studio") "Studio" else serviceName
-                text = "${pair.first} $shortName"
-                textSize = 12f
-                setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(if (isSelected) Color.parseColor("#F5D061") else Color.parseColor("#B4B4C6"))
-                background = pillBg
-                setPadding(24, 15, 24, 15)
-                val lp = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = 10 }
-                layoutParams = lp
+            // Judul ADYFATIE AI SUPER APP
+            val titleCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            val tvBrand = TextView(this@MainActivity).apply {
+                text = "ADYFATIE"
+                textSize = 17f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.05f
+                setTextColor(Color.WHITE)
+            }
+            val tvSub = TextView(this@MainActivity).apply {
+                text = "AI SUPER APP"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#00D2FF"))
+            }
+            titleCol.addView(tvBrand)
+            titleCol.addView(tvSub)
+
+            // Pill PREMIUM
+            val premiumPill = TextView(this@MainActivity).apply {
+                text = "👑 PREMIUM"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FACC15"))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#241C08"))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.parseColor("#D4AF37"))
+                }
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) }
                 setOnClickListener {
-                    currentService = serviceName
-                    renderBottomNav()
-                    loadWorkspace()
+                    Toast.makeText(this@MainActivity, "Status: ADYFATIE STUDIO PRO AKTIF", Toast.LENGTH_SHORT).show()
                 }
             }
-            bottomNavContainer.addView(tab)
+
+            // Avatar Profil Bulat + Titik Online
+            val avatarBox = TextView(this@MainActivity).apply {
+                text = "👨‍💻"
+                textSize = 17f
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1E293B"))
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(2), Color.parseColor("#00E676"))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                setOnClickListener { showProfileDialog() }
+            }
+
+            addView(logoBox)
+            addView(titleCol)
+            addView(premiumPill)
+            addView(avatarBox)
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun loadWorkspace() {
-        titleText.text = currentService
-        profileChip.text = "$currentProfile ▾"
-        val key = "$currentService|$currentProfile"
-        val targetUrl = services[currentService]?.second ?: "https://google.com"
-
-        val wv = webViews.getOrPut(key) {
-            createConfiguredWebView(targetUrl)
+    private fun buildLeftSidebar(): ScrollView {
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(Color.parseColor("#091126"))
+            layoutParams = LinearLayout.LayoutParams(dp(82), -1)
         }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(6), dp(6), dp(6), dp(16))
+        }
+
+        val menus = listOf(
+            "Beranda" to "🏠",
+            "AI Center" to "🧠",
+            "Video & Sosmed" to "▶️",
+            "Multi Account" to "👥",
+            "App Manager" to "🎛️",
+            "Image Studio" to "🖼️",
+            "Video Studio" to "🎬",
+            "Audio Studio" to "🎵",
+            "Tools Lengkap" to "⭐",
+            "Pengaturan" to "⚙️"
+        )
+
+        menus.forEach { (label, icon) ->
+            val itemBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(6)
+                }
+                setOnClickListener {
+                    activeSidebarMenu = label
+                    updateSidebarHighlight()
+                    handleSidebarAction(label)
+                }
+            }
+
+            val tvIcon = TextView(this).apply {
+                text = icon
+                textSize = 16f
+                gravity = Gravity.CENTER
+            }
+            val tvLabel = TextView(this).apply {
+                text = label
+                textSize = 9.5f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(0, dp(2), 0, 0)
+            }
+            itemBox.addView(tvIcon)
+            itemBox.addView(tvLabel)
+            sidebarViews[label] = itemBox
+            col.addView(itemBox)
+        }
+
+        // Kartu Upgrade Premium di Bawah Sidebar
+        val upgradeCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#181611"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#D4AF37"))
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            addView(TextView(this@MainActivity).apply {
+                text = "👑\nUpgrade\nPremium"
+                textSize = 9.5f
+                gravity = Gravity.CENTER
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FACC15"))
+            })
+        }
+        col.addView(upgradeCard)
+
+        updateSidebarHighlight()
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun updateSidebarHighlight() {
+        sidebarViews.forEach { (label, box) ->
+            val isActive = label == activeSidebarMenu
+            box.background = if (isActive) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#0EA5E9"), Color.parseColor("#2563EB"))
+                ).apply {
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.parseColor("#7DD3FC"))
+                }
+            } else {
+                null
+            }
+            val textView = box.getChildAt(1) as TextView
+            textView.setTextColor(if (isActive) Color.WHITE else Color.parseColor("#CBD5E1"))
+            textView.setTypeface(null, if (isActive) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun buildMainDashboard(): ScrollView {
+        dashboardScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(24))
+        }
+
+        // HERO BANNER
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#4338CA"), Color.parseColor("#7E22CE"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+
+            addView(TextView(this@MainActivity).apply {
+                text = "🤖 Selamat Datang di\nADYFATIE AI SUPER APP"
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Satu Aplikasi, Banyak Kemungkinan..."
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#E0F2FE"))
+                setPadding(0, dp(4), 0, dp(10))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Mulai Sekarang  ›"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#0284C7"))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.parseColor("#7DD3FC"))
+                }
+                setPadding(dp(14), dp(6), dp(14), dp(6))
+                layoutParams = LinearLayout.LayoutParams(-2, -2)
+                setOnClickListener {
+                    openWebWorkspace("Google Flow", "https://labs.google/fx/tools/flow")
+                }
+            })
+        }
+        content.addView(heroCard)
+
+        // SECTION 1: AI CENTER (GRID 3x3)
+        content.addView(buildSectionContainer("✨ AI Center", "Lihat Semua ›") {
+            openInstalledAppPicker()
+        }.apply {
+            val grid = GridLayout(this@MainActivity).apply {
+                columnCount = 3
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            aiCenterApps.forEach { app ->
+                val card = createAiGridCard(app)
+                val params = GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = GridLayout.LayoutParams.WRAP_CONTENT
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                }
+                grid.addView(card, params)
+            }
+            addView(grid)
+        })
+
+        // SECTION 2: VIDEO & SOSIAL MEDIA
+        content.addView(buildSectionContainer("▶️ Video & Sosial Media", "Lihat Semua ›") {
+            openInstalledAppPicker()
+        }.apply {
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            }
+            sosmedApps.forEach { app ->
+                val item = createSosmedMiniCard(app)
+                row.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                })
+            }
+            addView(row)
+        })
+
+        // SECTION 3: MULTI ACCOUNT
+        content.addView(buildSectionContainer("👥 Multi Account", "Kelola ›") {
+            showProfileDialog()
+        }.apply {
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val descCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                addView(TextView(this@MainActivity).apply {
+                    text = "Kelola Banyak Akun Dalam Satu Aplikasi"
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "Aktif saat ini: $currentProfile (Isolasi Sesi)"
+                    textSize = 9.5f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+            }
+            val btnManage = TextView(this@MainActivity).apply {
+                text = "Kelola Akun ›"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#0284C7"))
+                    cornerRadius = dp(16).toFloat()
+                }
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                setOnClickListener { showProfileDialog() }
+            }
+            row.addView(descCol)
+            row.addView(btnManage)
+            addView(row)
+        })
+
+        dashboardScroll.addView(content)
+        return dashboardScroll
+    }
+
+    private fun buildSectionContainer(
+        title: String,
+        actionText: String,
+        onAction: () -> Unit
+    ): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#131E3A"), Color.parseColor("#0B1328"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#254A8A"))
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
+
+            val header = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(8))
+                addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = actionText
+                    textSize = 10.5f
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    setOnClickListener { onAction() }
+                })
+            }
+            addView(header)
+        }
+    }
+
+    private fun createAiGridCard(app: AppItem): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#1D2E54"), Color.parseColor("#101A33"))
+            ).apply {
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#3B69B8"))
+            }
+
+            addView(TextView(this@MainActivity).apply {
+                text = app.emojiIcon
+                textSize = 22f
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = app.name
+                textSize = 10.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(4), 0, 0)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "${app.subtitle} ›"
+                textSize = 8.5f
+                maxLines = 1
+                setTextColor(Color.parseColor("#93C5FD"))
+            })
+
+            setOnClickListener { launchAppOrWorkspace(app) }
+        }
+    }
+
+    private fun createSosmedMiniCard(app: AppItem): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#142140"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#2B4C8C"))
+            }
+            addView(TextView(this@MainActivity).apply {
+                text = app.emojiIcon
+                textSize = 18f
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = app.name
+                textSize = 9f
+                maxLines = 1
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(4), 0, 0)
+            })
+            setOnClickListener {
+                if (app.packageName == "OPEN_APP_MANAGER") {
+                    openInstalledAppPicker()
+                } else {
+                    launchAppOrWorkspace(app)
+                }
+            }
+        }
+    }
+
+    private fun buildBottomBar(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0A1229"))
+            layoutParams = FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM)
+
+            val tabs = listOf(
+                "Home" to "🏠",
+                "File" to "📁",
+                "SPACE" to "",
+                "Notifikasi" to "🔔",
+                "Menu" to "🎛️"
+            )
+
+            tabs.forEach { (label, icon) ->
+                if (label == "SPACE") {
+                    addView(View(this@MainActivity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(68), -1)
+                    })
+                } else {
+                    val tab = TextView(this@MainActivity).apply {
+                        text = "$icon\n$label"
+                        textSize = 10f
+                        gravity = Gravity.CENTER
+                        setTextColor(if (label == "Home") Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"))
+                        layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+                        setOnClickListener {
+                            when (label) {
+                                "Home" -> closeWorkspace()
+                                "File" -> openDownloadsFolder()
+                                "Notifikasi" -> Toast.makeText(this@MainActivity, "Tidak ada notifikasi baru", Toast.LENGTH_SHORT).show()
+                                "Menu" -> openInstalledAppPicker()
+                            }
+                        }
+                    }
+                    addView(tab)
+                }
+            }
+        }
+    }
+
+    private fun buildRocketCenterButton(): TextView {
+        return TextView(this).apply {
+            text = "🚀"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#0284C7"), Color.parseColor("#1D4ED8"))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.parseColor("#38BDF8"))
+            }
+            elevation = dp(8).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(12)
+            }
+            setOnClickListener {
+                openWebWorkspace("Adyfatie Studio", "https://gemini.google.com/canvas")
+            }
+        }
+    }
+
+    private fun buildWorkspaceOverlay(): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#060B19"))
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+
+            val bar = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#0B142E"))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+
+                val btnBack = TextView(this@MainActivity).apply {
+                    text = "⬅️ Home"
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#1E3A8A"))
+                        cornerRadius = dp(14).toFloat()
+                    }
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setOnClickListener { closeWorkspace() }
+                }
+
+                workspaceTitle = TextView(this@MainActivity).apply {
+                    text = currentService
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(10), 0, dp(6), 0)
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+
+                workspaceProfileChip = TextView(this@MainActivity).apply {
+                    text = "$currentProfile ▾"
+                    textSize = 10.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.BLACK)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#FACC15"))
+                        cornerRadius = dp(14).toFloat()
+                    }
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    setOnClickListener { showProfileDialog() }
+                }
+
+                val btnReload = TextView(this@MainActivity).apply {
+                    text = " 🔄"
+                    textSize = 15f
+                    setPadding(dp(8), 0, 0, 0)
+                    setOnClickListener { webViews["$currentService|$currentProfile"]?.reload() }
+                }
+
+                addView(btnBack)
+                addView(workspaceTitle)
+                addView(workspaceProfileChip)
+                addView(btnReload)
+            }
+
+            loadingBar = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                layoutParams = LinearLayout.LayoutParams(-1, dp(3))
+            }
+
+            webContainer = FrameLayout(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            }
+
+            addView(bar)
+            addView(loadingBar)
+            addView(webContainer)
+        }
+    }
+
+    // --- LOGIKA PELUNCUR APLIKASI ASLI & WORKSPACE MULTI-AKUN ---
+
+    private fun launchAppOrWorkspace(app: AppItem) {
+        if (app.preferNativeApp && app.packageName.isNotBlank()) {
+            val launchIntent = packageManager.getLaunchIntentForPackage(app.packageName)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launchIntent)
+                return
+            }
+        }
+        // Jika APK asli belum terinstal di HP atau memang tool berbasis web (seperti Google Flow)
+        if (app.fallbackUrl.isNotBlank()) {
+            openWebWorkspace(app.name, app.fallbackUrl)
+        } else {
+            Toast.makeText(this, "Aplikasi ${app.name} belum terpasang di HP", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openWebWorkspace(serviceName: String, url: String) {
+        currentService = serviceName
+        currentUrl = url
+        workspaceTitle.text = serviceName
+        workspaceProfileChip.text = "$currentProfile ▾"
+
+        val key = "$currentService|$currentProfile"
+        val wv = webViews.getOrPut(key) { createConfiguredWebView(url) }
 
         webContainer.removeAllViews()
         if (wv.parent != null) (wv.parent as ViewGroup).removeView(wv)
         webContainer.addView(wv, FrameLayout.LayoutParams(-1, -1))
+        workspaceOverlay.visibility = View.VISIBLE
+    }
+
+    private fun closeWorkspace() {
+        workspaceOverlay.visibility = View.GONE
+        activeSidebarMenu = "Beranda"
+        updateSidebarHighlight()
+    }
+
+    private fun handleSidebarAction(label: String) {
+        when (label) {
+            "Beranda" -> closeWorkspace()
+            "App Manager" -> openInstalledAppPicker()
+            "Multi Account" -> showProfileDialog()
+            "Image Studio" -> openWebWorkspace("Image Studio (Dreamina)", "https://dreamina.capcut.com")
+            "Video Studio" -> openWebWorkspace("Video Studio (Google Flow)", "https://labs.google/fx/tools/flow")
+            "Audio Studio" -> openWebWorkspace("Audio Studio", "https://aistudio.google.com")
+            else -> Toast.makeText(this, "Menu $label siap digunakan", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Menampilkan semua aplikasi Android asli yang terinstal di HP user (App Manager)
+    private fun openInstalledAppPicker() {
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            .sortedBy { it.loadLabel(pm).toString().lowercase() }
+
+        val names = apps.map { it.loadLabel(pm).toString() }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("📱 App Manager (${apps.size} Aplikasi Terinstal)")
+            .setItems(names) { _, which ->
+                val pkg = apps[which].activityInfo.packageName
+                val intent = pm.getLaunchIntentForPackage(pkg)
+                if (intent != null) startActivity(intent)
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun openDownloadsFolder() {
+        try {
+            startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Membuka manajer file lokal", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showProfileDialog() {
+        val items = (profiles + "+ Tambah Akun Baru").toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("👥 Multi Account (Pilih Sesi)")
+            .setItems(items) { _, which ->
+                if (which < profiles.size) {
+                    currentProfile = profiles[which]
+                    workspaceProfileChip.text = "$currentProfile ▾"
+                    if (workspaceOverlay.visibility == View.VISIBLE) {
+                        openWebWorkspace(currentService, currentUrl)
+                    } else {
+                        Toast.makeText(this, "Beralih ke $currentProfile", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val input = EditText(this).apply { hint = "Nama akun (misal: Akun 4)" }
+                    AlertDialog.Builder(this)
+                        .setTitle("Tambah Profil Akun")
+                        .setView(input)
+                        .setPositiveButton("Tambah") { _, _ ->
+                            val newName = input.text.toString().trim()
+                            if (newName.isNotEmpty()) {
+                                profiles.add(newName)
+                                currentProfile = newName
+                                Toast.makeText(this, "Profil $newName ditambahkan", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("Batal", null)
+                        .show()
+                }
+            }
+            .show()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(initialUrl: String?): WebView {
         return WebView(this).apply {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                val safeProfileName = currentProfile.replace(" ", "_")
-                WebViewCompat.setProfile(this, safeProfileName)
+                WebViewCompat.setProfile(this, currentProfile.replace(" ", "_"))
             }
-
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -395,39 +883,26 @@ class MainActivity : AppCompatActivity() {
                 allowContentAccess = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                setSupportZoom(true)
-                builtInZoomControls = true
-                displayZoomControls = false
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = true
-                val cleanUa = WebSettings.getDefaultUserAgent(this@MainActivity)
+                userAgentString = WebSettings.getDefaultUserAgent(this@MainActivity)
                     .replace("; wv", "")
                     .replace("Version/4.0 ", "")
-                userAgentString = cleanUa
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
-
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    return false
-                }
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
             }
-
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    if (!isChromeHidden) {
-                        loadingBar.visibility = if (newProgress < 100) View.VISIBLE else View.INVISIBLE
-                        loadingBar.progress = newProgress
-                    }
+                    loadingBar.visibility = if (newProgress < 100) View.VISIBLE else View.INVISIBLE
+                    loadingBar.progress = newProgress
                 }
-
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request?.grant(request.resources)
                 }
-
                 override fun onShowFileChooser(
                     webView: WebView?,
                     callback: ValueCallback<Array<Uri>>?,
@@ -435,161 +910,32 @@ class MainActivity : AppCompatActivity() {
                 ): Boolean {
                     filePathCallback?.onReceiveValue(null)
                     filePathCallback = callback
-
-                    val acceptTypes = fileChooserParams?.acceptTypes
-                        ?.map { it.trim() }
-                        ?.filter { it.isNotEmpty() }
-                        ?.toTypedArray()
-
                     val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        if (!acceptTypes.isNullOrEmpty()) {
-                            type = acceptTypes.first()
-                            if (acceptTypes.size > 1) {
-                                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
-                            }
-                        } else {
-                            type = "image/*"
-                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "*/*"))
-                        }
-                        if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
-                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                        }
+                        type = "*/*"
                     }
-
                     return try {
-                        fileChooserLauncher.launch(Intent.createChooser(intent, "Pilih Foto atau File"))
+                        fileChooserLauncher.launch(Intent.createChooser(intent, "Pilih File"))
                         true
                     } catch (_: Exception) {
                         filePathCallback = null
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Pemilih file tidak tersedia di perangkat",
-                            Toast.LENGTH_SHORT
-                        ).show()
                         false
                     }
                 }
-
-                override fun onCreateWindow(
-                    view: WebView?,
-                    isDialog: Boolean,
-                    isUserGesture: Boolean,
-                    resultMsg: Message?
-                ): Boolean {
-                    val popupWebView = createConfiguredWebView(null)
-                    popupWebView.webChromeClient = object : WebChromeClient() {
-                        override fun onCloseWindow(window: WebView?) {
-                            webContainer.removeView(popupWebView)
-                        }
+                override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
+                    val popup = createConfiguredWebView(null)
+                    popup.webChromeClient = object : WebChromeClient() {
+                        override fun onCloseWindow(window: WebView?) { webContainer.removeView(popup) }
                     }
-                    webContainer.addView(popupWebView, FrameLayout.LayoutParams(-1, -1))
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport
-                    transport?.webView = popupWebView
+                    webContainer.addView(popup, FrameLayout.LayoutParams(-1, -1))
+                    (resultMsg?.obj as? WebView.WebViewTransport)?.webView = popup
                     resultMsg?.sendToTarget()
                     return true
                 }
             }
-
-            if (!initialUrl.isNullOrBlank()) {
-                loadUrl(initialUrl)
-            }
+            if (!initialUrl.isNullOrBlank()) loadUrl(initialUrl)
         }
     }
 
-    private fun showEditUrlDialog() {
-        val currentUrl = services[currentService]?.second ?: ""
-        val input = EditText(this).apply {
-            setText(currentUrl)
-            hint = "https://... atau file:///sdcard/..."
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Atur URL $currentService")
-            .setView(input)
-            .setPositiveButton("Simpan") { _, _ ->
-                val newUrl = input.text.toString().trim()
-                if (newUrl.startsWith("http") || newUrl.startsWith("file://")) {
-                    val icon = services[currentService]?.first ?: "🌐"
-                    services[currentService] = icon to newUrl
-                    getSharedPreferences("adyfatie_studio_exec_v1", Context.MODE_PRIVATE)
-                        .edit().putString("url_$currentService", newUrl).apply()
-                    webViews["$currentService|$currentProfile"]?.loadUrl(newUrl)
-                    Toast.makeText(this, "URL $currentService disimpan", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
-    }
-
-    private fun showAddCustomServiceDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 10)
-        }
-        val nameInput = EditText(this).apply { hint = "Nama Tab (misal: Kling / Reels)" }
-        val urlInput = EditText(this).apply { hint = "Alamat URL (https://...)" }
-        layout.addView(nameInput)
-        layout.addView(urlInput)
-
-        AlertDialog.Builder(this)
-            .setTitle("Tambah Web Baru ke Adyfatie Studio")
-            .setView(layout)
-            .setPositiveButton("Tambahkan") { _, _ ->
-                val name = nameInput.text.toString().trim()
-                val url = urlInput.text.toString().trim()
-                if (name.isNotEmpty() && (url.startsWith("http") || url.startsWith("file://"))) {
-                    services[name] = "🌐" to url
-                    getSharedPreferences("adyfatie_studio_exec_v1", Context.MODE_PRIVATE)
-                        .edit().putString("url_$name", url).apply()
-                    currentService = name
-                    renderBottomNav()
-                    loadWorkspace()
-                }
-            }
-            .setNegativeButton("Batal", null)
-            .show()
-    }
-
-    private fun showProfileDialog() {
-        val options = (profiles + "+ Tambah Profil Baru").toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Profil Sesi ($currentService)")
-            .setItems(options) { _, which ->
-                if (which == profiles.size) {
-                    val input = EditText(this).apply { hint = "Contoh: Akun Flow 4" }
-                    AlertDialog.Builder(this)
-                        .setTitle("Buat Profil Terpisah")
-                        .setView(input)
-                        .setPositiveButton("Buat") { _, _ ->
-                            val newName = input.text.toString().trim()
-                            if (newName.isNotEmpty()) {
-                                profiles.add(newName)
-                                currentProfile = newName
-                                loadWorkspace()
-                            }
-                        }
-                        .setNegativeButton("Batal", null)
-                        .show()
-                } else {
-                    currentProfile = profiles[which]
-                    loadWorkspace()
-                }
-            }
-            .show()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (webContainer.childCount > 1) {
-            webContainer.removeViewAt(webContainer.childCount - 1)
-            return
-        }
-        val activeWv = webViews["$currentService|$currentProfile"]
-        if (activeWv != null && activeWv.canGoBack()) {
-            activeWv.goBack()
-        } else {
-            super.onBackPressed()
-        }
-    }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
